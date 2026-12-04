@@ -5,9 +5,6 @@
 ### Fixed
 - The queue check in `offsite/restore/db` now counts only running jobs: failed jobs and jobs whose reservation has expired no longer block a restore. With a queue driver that does not report reserved jobs, the check prints a reminder to stop queue workers instead.
 
-### Changed
-- `offsite/restore/db` reads and resets maintenance mode through Craft's maintenance mode API instead of writing only the `info.maintenance` column, which Craft 6 removes. Behavior on Craft 5 is unchanged.
-
 ## 1.2.0 - 2026-10-27
 
 ### Changed

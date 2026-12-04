@@ -371,13 +371,17 @@ final class RestoreController extends Controller
     /**
      * Writes the maintenance flag stored in the `info` table. Returns false
      * without writing when the column does not exist: Craft 6 keeps maintenance
-     * mode outside the database, so the import cannot overwrite it.
+     * mode outside the database, so the import cannot overwrite it. A missing
+     * `info` table is an error, as it was for the direct update this replaces.
      * The schema is re-read because the import may have just replaced the table.
      */
     private static function writeMaintenanceFlag(bool $on): bool
     {
         $schema = \Craft::$app->getDb()->getTableSchema(Table::INFO, true);
-        if ($schema === null || $schema->getColumn('maintenance') === null) {
+        if ($schema === null) {
+            throw new \RuntimeException('The info table is missing.');
+        }
+        if ($schema->getColumn('maintenance') === null) {
             return false;
         }
         \craft\helpers\Db::update(Table::INFO, ['maintenance' => $on], ['id' => 1]);
