@@ -361,21 +361,23 @@ final class RestoreController extends Controller
 
     /**
      * Number of reserved queue jobs, or null when the configured queue cannot
-     * report it. With Craft's database queue, the `queue` table is counted
-     * directly across every channel, so a reservation still counts after its
-     * TTR until Craft returns it to the waiting list. Failed jobs are not
-     * counted. Otherwise (Craft 6, other drivers) the queue component's own
-     * count is used when it provides one.
+     * report it. With Craft's database queue, its table (on the queue's own
+     * connection) is counted directly across every channel, so a reservation
+     * still counts after its TTR until Craft returns it to the waiting list.
+     * Failed jobs are not counted. Otherwise (Craft 6, other drivers) the queue
+     * component's own count is used when it provides one.
      */
     private static function reservedQueueJobCount(): ?int
     {
         $queue = \Craft::$app->getQueue();
-        if ($queue instanceof \craft\queue\Queue && \Craft::$app->getDb()->getTableSchema(Table::QUEUE, true) !== null) {
-            return (int)(new \craft\db\Query())
-                ->from(Table::QUEUE)
+        if ($queue instanceof \craft\queue\Queue && $queue->db instanceof \craft\db\Connection
+            && $queue->db->getTableSchema($queue->tableName, true) !== null) {
+            $db = $queue->db;
+            return (int)$db->usePrimary(fn() => (new \craft\db\Query())
+                ->from($queue->tableName)
                 ->where(['not', ['timeUpdated' => null]])
                 ->andWhere(['fail' => false])
-                ->count();
+                ->count('*', $db));
         }
         return method_exists($queue, 'getTotalReserved') ? (int)$queue->getTotalReserved() : null;
     }
