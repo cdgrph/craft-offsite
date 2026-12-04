@@ -118,8 +118,10 @@ final class RestoreController extends Controller
         if (!$this->skipQueueCheck) {
             $reserved = self::reservedQueueJobCount();
             if ($reserved === null) {
-                $this->stdout("The configured queue driver does not report reserved jobs — make sure queue workers are stopped.\n", Console::FG_YELLOW);
-            } elseif ($reserved > 0) {
+                $this->stderr("The configured queue driver does not report reserved jobs. Stop queue workers first, then pass --skip-queue-check.\n", Console::FG_RED);
+                return ExitCode::UNSPECIFIED_ERROR;
+            }
+            if ($reserved > 0) {
                 $this->stderr("{$reserved} queue job(s) are currently reserved. Stop queue workers first, or pass --skip-queue-check.\n", Console::FG_RED);
                 return ExitCode::UNSPECIFIED_ERROR;
             }
@@ -358,23 +360,23 @@ final class RestoreController extends Controller
     }
 
     /**
-     * Number of reserved (running) queue jobs, or null when it cannot be told.
-     * When the `queue` table exists (Craft 5), its rows are counted directly
-     * across every channel, including reservations past their TTR: a job can
-     * outlive its TTR while its worker still writes to the database. Failed
-     * jobs are not counted. Without the table (Craft 6), the queue component's
-     * own count is used when it provides one.
+     * Number of reserved queue jobs, or null when the configured queue cannot
+     * report it. With Craft's database queue, the `queue` table is counted
+     * directly across every channel, so a reservation still counts after its
+     * TTR until Craft returns it to the waiting list. Failed jobs are not
+     * counted. Otherwise (Craft 6, other drivers) the queue component's own
+     * count is used when it provides one.
      */
     private static function reservedQueueJobCount(): ?int
     {
-        if (\Craft::$app->getDb()->getTableSchema(Table::QUEUE, true) !== null) {
+        $queue = \Craft::$app->getQueue();
+        if ($queue instanceof \craft\queue\Queue && \Craft::$app->getDb()->getTableSchema(Table::QUEUE, true) !== null) {
             return (int)(new \craft\db\Query())
                 ->from(Table::QUEUE)
                 ->where(['not', ['timeUpdated' => null]])
                 ->andWhere(['fail' => false])
                 ->count();
         }
-        $queue = \Craft::$app->getQueue();
         return method_exists($queue, 'getTotalReserved') ? (int)$queue->getTotalReserved() : null;
     }
 

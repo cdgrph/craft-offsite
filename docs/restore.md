@@ -35,7 +35,7 @@
 
    > **Required**: block external traffic at the web-server/load-balancer level while restoring. Craft stores the maintenance flag in the database itself, so the flag is briefly overwritten by the imported data during the import (the same limitation applies to Craft's own `db/restore`). Offsite re-enables the flag immediately after the import, but external blocking is the only complete guarantee against serving a partially-imported database.
 
-   Flags: `--force` skips the confirmation and preflight-mismatch stop (non-interactive use); `--skip-queue-check` proceeds even when queue jobs are reserved (stop your queue workers instead, if you can).
+   Flags: `--force` skips the confirmation and preflight-mismatch stop (non-interactive use); `--skip-queue-check` proceeds without the queue check: stop your queue workers first. The check stops a restore while queue jobs are reserved, and also when the configured queue driver cannot report reserved jobs (for example, a Redis queue).
 
 ## Rollback
 
