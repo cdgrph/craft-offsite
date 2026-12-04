@@ -116,7 +116,11 @@ final class RestoreController extends Controller
             return ExitCode::UNSPECIFIED_ERROR;
         }
         if (!$this->skipQueueCheck) {
-            $reserved = (new \craft\db\Query())->from(Table::QUEUE)->where(['not', ['timeUpdated' => null]])->count();
+            $reserved = self::reservedQueueJobCount();
+            if ($reserved === null) {
+                $this->stderr("The configured queue driver does not report reserved jobs. Stop queue workers first, then pass --skip-queue-check.\n", Console::FG_RED);
+                return ExitCode::UNSPECIFIED_ERROR;
+            }
             if ($reserved > 0) {
                 $this->stderr("{$reserved} queue job(s) are currently reserved. Stop queue workers first, or pass --skip-queue-check.\n", Console::FG_RED);
                 return ExitCode::UNSPECIFIED_ERROR;
@@ -176,7 +180,7 @@ final class RestoreController extends Controller
             // 2. Maintenance mode ON (mandatory before any destructive step). If the
             // operator had already enabled it we don't own the flag — record it as
             // the state to restore after import
-            $wasAlreadyInMaintenance = (bool)\Craft::$app->getInfo()->maintenance;
+            $wasAlreadyInMaintenance = \Craft::$app->getIsInMaintenanceMode();
             if (!$wasAlreadyInMaintenance) {
                 if (!\Craft::$app->enableMaintenanceMode()) {
                     throw new \RuntimeException('Could not enable maintenance mode — refusing to restore.');
@@ -223,7 +227,7 @@ final class RestoreController extends Controller
                 // The import overwrites info.maintenance with the backup-time value —
                 // switch it back ON immediately to minimize the exposure window. The only
                 // complete guarantee is web-level blocking (made mandatory above)
-                \craft\helpers\Db::update(Table::INFO, ['maintenance' => true], ['id' => 1]);
+                self::writeMaintenanceFlag(true);
             } catch (\Throwable $e) {
                 $this->stderr("Restore failed: {$e->getMessage()}\nRolling back from {$rollback}...\n", Console::FG_RED);
                 try {
@@ -260,9 +264,11 @@ final class RestoreController extends Controller
                 // The import overwrote the maintenance flag with the backup-time value, so
                 // restore the prior state via a direct DB update. disableMaintenanceMode()
                 // is not used: it would write the pre-restore version/schemaVersion back
-                // through the cached Info
-                \craft\helpers\Db::update(Table::INFO, ['maintenance' => $wasAlreadyInMaintenance], ['id' => 1]);
-                $maintenanceEnabled = false;
+                // through the cached Info. Without a DB flag (Craft 6), the import left
+                // maintenance mode untouched and the finally block lifts what we enabled
+                if (self::writeMaintenanceFlag($wasAlreadyInMaintenance)) {
+                    $maintenanceEnabled = false;
+                }
             } catch (\Throwable $e) {
                 $keepMaintenance = true;
                 $this->stderr("Post-restore checks failed ({$e->getMessage()}). Maintenance mode is kept ON — verify the site manually.\n", Console::FG_RED);
@@ -279,7 +285,7 @@ final class RestoreController extends Controller
                 // The imported DB carries the backup-time flag value (usually false) —
                 // since we declare maintenance "kept ON", force it ON in the DB too
                 try {
-                    \craft\helpers\Db::update(Table::INFO, ['maintenance' => true], ['id' => 1]);
+                    self::writeMaintenanceFlag(true);
                 } catch (\Throwable) {
                     $this->stderr("Could not force maintenance flag ON — block traffic at the web-server level until the site is verified.\n", Console::FG_RED);
                 }
@@ -351,5 +357,52 @@ final class RestoreController extends Controller
             return;
         }
         $schema->setRestoreFormat($fmt->value);
+    }
+
+    /**
+     * Number of reserved queue jobs, or null when the configured queue cannot
+     * report it. With Craft's database queue, its table (on the queue's own
+     * connection) is counted directly across every channel, so a reservation
+     * still counts after its TTR until Craft returns it to the waiting list.
+     * Failed jobs are not counted. Otherwise (Craft 6, other drivers) the queue
+     * component's own count is used when it provides one.
+     */
+    private static function reservedQueueJobCount(): ?int
+    {
+        $queue = \Craft::$app->getQueue();
+        if ($queue instanceof \craft\queue\Queue && $queue->db instanceof \craft\db\Connection
+            && $queue->db->getTableSchema($queue->tableName, true) !== null) {
+            $db = $queue->db;
+            return (int)$db->usePrimary(fn() => (new \craft\db\Query())
+                ->from($queue->tableName)
+                ->where(['not', ['timeUpdated' => null]])
+                ->andWhere(['fail' => false])
+                ->count('*', $db));
+        }
+        return method_exists($queue, 'getTotalReserved') ? (int)$queue->getTotalReserved() : null;
+    }
+
+    /**
+     * Writes the maintenance flag stored in the `info` table. On Craft 6, which
+     * keeps maintenance mode outside the database, returns false without writing
+     * when the column does not exist: the import cannot overwrite it. Before
+     * Craft 6, a missing `info` table or column is an error, as it was for the
+     * direct update this replaces. The schema is re-read because the import may
+     * have just replaced the table.
+     */
+    private static function writeMaintenanceFlag(bool $on): bool
+    {
+        $schema = \Craft::$app->getDb()->getTableSchema(Table::INFO, true);
+        if ($schema === null) {
+            throw new \RuntimeException('The info table is missing.');
+        }
+        if ($schema->getColumn('maintenance') === null) {
+            if ((int)\Craft::$app->getVersion() < 6) {
+                throw new \RuntimeException('The info table has no maintenance column.');
+            }
+            return false;
+        }
+        \craft\helpers\Db::update(Table::INFO, ['maintenance' => $on], ['id' => 1]);
+        return true;
     }
 }

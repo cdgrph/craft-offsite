@@ -1,5 +1,13 @@
 # Release Notes for Offsite
 
+## Unreleased
+
+### Changed
+- `offsite/restore/db` now stops when the configured queue driver cannot report reserved jobs (for example, a Redis queue) instead of proceeding. Stop the queue workers and pass `--skip-queue-check` to restore.
+
+### Fixed
+- Failed queue jobs no longer block `offsite/restore/db`.
+
 ## 1.2.0 - 2026-10-27
 
 ### Changed
