@@ -3,7 +3,7 @@
 ## Unreleased
 
 ### Fixed
-- The queue check in `offsite/restore/db` now counts only running jobs: failed jobs and jobs whose reservation has expired no longer block a restore. With a queue driver that does not report reserved jobs, the check prints a reminder to stop queue workers instead.
+- Failed queue jobs no longer block `offsite/restore/db`. The queue check still stops a restore while a job is running, including a job that has run past its time-to-run.
 
 ## 1.2.0 - 2026-10-27
 

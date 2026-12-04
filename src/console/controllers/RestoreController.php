@@ -358,12 +358,22 @@ final class RestoreController extends Controller
     }
 
     /**
-     * Number of reserved (running) queue jobs, or null when the configured queue
-     * driver does not expose it. Craft 5 reads its `queue` table; Craft 6 (via
-     * craftcms/yii2-adapter) reads Laravel's job tracking instead.
+     * Number of reserved (running) queue jobs, or null when it cannot be told.
+     * When the `queue` table exists (Craft 5), its rows are counted directly
+     * across every channel, including reservations past their TTR: a job can
+     * outlive its TTR while its worker still writes to the database. Failed
+     * jobs are not counted. Without the table (Craft 6), the queue component's
+     * own count is used when it provides one.
      */
     private static function reservedQueueJobCount(): ?int
     {
+        if (\Craft::$app->getDb()->getTableSchema(Table::QUEUE, true) !== null) {
+            return (int)(new \craft\db\Query())
+                ->from(Table::QUEUE)
+                ->where(['not', ['timeUpdated' => null]])
+                ->andWhere(['fail' => false])
+                ->count();
+        }
         $queue = \Craft::$app->getQueue();
         return method_exists($queue, 'getTotalReserved') ? (int)$queue->getTotalReserved() : null;
     }
